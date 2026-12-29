@@ -68,7 +68,13 @@ def get_active_codes():
         page = browser.new_page()
         page.goto(
             SITE_URL,
-            wait_until="networkidle",
+            wait_until="domcontentloaded",
+            timeout=60000
+        )
+
+        page.wait_for_selector(
+            'section#codes > article.code-card[data-hydrated="1"][data-code]',
+            state="visible",
             timeout=60000
         )
 
@@ -83,19 +89,13 @@ def get_active_codes():
         count = active_cards.count()
 
         print(f"Active cards found: {count}")
-
         codes = []
 
         for i in range(count):
             card = active_cards.nth(i)
 
-            # Read the code from THIS card
-            code_input = card.locator("input.code-field")
-
-            if code_input.count() == 0:
-                continue
-
-            code = code_input.first.input_value().strip()
+            # Read the code directly from the card attribute
+            code = (card.get_attribute("data-code") or "").strip()
 
             if not code:
                 continue
@@ -202,44 +202,41 @@ def send_discord_notification(new_codes, total_active):
     if not WEBHOOK_URL:
         raise ValueError("DISCORD_WEBHOOK_URL not found in .env")
 
-    code_text = "\n".join(
-        f"`{item['code']}` - Release Date: {item['date'] or 'Unknown date'}"
-        for item in new_codes
-    )
+    batches = [new_codes[i:i + 30] for i in range(0, len(new_codes), 30)]
 
-    payload = {
-    "embeds": [
-        {
-            "title": "✨ New WWM Redemption Code",
-            "url": SITE_URL,
-            "description": (
-                f"🎁 **Found {len(new_codes)} new code(s)!**\n\n"
-                f"{code_text}\n\n"
-                f"📊 **Total active codes:** {total_active}"
-            ),
-            "color": 0x5865F2,
-            "footer": {
-                "text": "Source: codes.yar.gg"
-            }
+    for index, batch in enumerate(batches, 1):
+        code_text = "\n".join(
+            f"`{item['code']}` - Release Date: {item['date'] or 'Unknown date'}"
+            for item in batch
+        )
+        description = (
+            f"🎁 **Found {len(new_codes)} new code(s)!**\n"
+            f"Part {index}/{len(batches)}\n\n"
+            f"{code_text}\n\n"
+            f"📊 **Total active codes:** {total_active}"
+        )
+        if len(description.encode("utf-16-le")) // 2 > 4096:
+            raise RuntimeError("Discord description exceeds 4096 characters.")
+        payload = {
+            "allowed_mentions": {"parse": []},
+            "embeds": [{
+                "title": "✨ New WWM Redemption Code",
+                "url": SITE_URL,
+                "description": description,
+                "color": 0x5865F2,
+                "footer": {"text": "Source: codes.yar.gg"}
+            }]
         }
-    ]
-    }
-
-    response = requests.post(
-        WEBHOOK_URL,
-        json=payload,
-        timeout=30
-    )
-    # Helpful if Discord rejects the payload
-    if not response.ok:
-        print("Discord error:")
-        print(response.status_code)
-        print(response.text)
-
-
-    response.raise_for_status()
+        try:
+            response = requests.post(WEBHOOK_URL, json=payload, timeout=30)
+        except requests.RequestException:
+            raise RuntimeError("Discord request failed; check network connectivity.") from None
+        if not response.ok:
+            raise RuntimeError(f"Discord rejected batch {index}: HTTP {response.status_code}")
+        print(f"Discord notification sent: {index}/{len(batches)}")
 
     print("Discord notification sent successfully!")
+
 
 def validate_active_codes(codes):
     """Validate scraped active codes before saving or notifying."""
