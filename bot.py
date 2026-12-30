@@ -71,10 +71,15 @@ def get_active_codes():
             wait_until="domcontentloaded",
             timeout=60000
         )
+        print("Page URL:", page.url)
+        print("Page title:", page.title())
+        print("Code sections:", page.locator("section#codes").count())
+        print("Code cards:", page.locator("article.code-card").count())
+        print("Cards with data-code:", page.locator("article.code-card[data-code]").count())
 
         page.wait_for_selector(
-            'section#codes > article.code-card[data-hydrated="1"][data-code]',
-            state="visible",
+            "section#codes > article.code-card[data-code]",
+            state="attached",
             timeout=60000
         )
 
